@@ -1,0 +1,11 @@
+"use strict";
+(() => {
+  const dialog=document.querySelector("#settingsDialog"),form=document.querySelector("#settingsForm"),status=document.querySelector("#saveStatus");
+  const message=text=>{const e=document.querySelector("#toast");e.textContent=text;e.style.display="block";setTimeout(()=>e.style.display="none",3000)};
+  const close=()=>dialog.hidden=true;
+  document.querySelector("#closeSettings").onclick=close;document.querySelector("#cancelSettings").onclick=close;
+  document.querySelector("#openLogs").onclick=async()=>{const error=await window.residentView?.openLogs();if(error)message(error)};
+  document.querySelector("#settings").onclick=async()=>{try{const data=await window.residentView.getSettings();for(const [key,value] of Object.entries(data.values))if(form.elements[key])form.elements[key].value=value;for(const [key,saved] of Object.entries(data.savedSecrets))if(saved&&form.elements[key])form.elements[key].placeholder="已保存；留空保持不变";status.textContent=data.rootCredentialSaved?"已从软件根目录的 ResidentView 凭据.txt 自动读取。":`根目录凭据文件无法写入：${data.rootCredentialError||"未知原因"}`;dialog.hidden=false}catch(error){message(error.message||"无法读取设置")}};
+  form.onsubmit=async event=>{event.preventDefault();status.textContent="正在保存凭据并识别 CMIS 病区…";try{const result=await window.residentView.saveSettings(Object.fromEntries(new FormData(form)));const names=(result.savedSecrets||[]).length;if(!result.verified)throw Error("保存后无法回读验证，请重新填写");const wards=Object.values(result.resolvedWards||{}).filter(Boolean),root=result.rootCredentialSaved?`${result.rootCredentialElevated?"已获管理员授权并":"已"}保存到 ${result.rootCredentialPath}`:`未能写入软件根目录：${result.rootCredentialError||"未知原因"}`;status.textContent=`${root}；已保存 ${names} 项凭据；病区：${wards.join("、")||"未识别"}`;message(root);if(result.rootCredentialSaved)setTimeout(close,1600)}catch(error){status.textContent="保存失败";message(error.message||"保存失败")}};
+  window.residentView?.getAppInfo().then(info=>{document.querySelector("#appVersion").textContent=`v${info.version}${info.edition?` · ${info.edition}`:""}`;if(info.migratedFiles?.length)message(`已从旧版本迁移：${info.migratedFiles.join("、")}`);else if(info.inheritedCredentials)message("已继承上一版本加密保存的凭据");}).catch(()=>{});
+})();

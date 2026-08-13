@@ -1,0 +1,25 @@
+# Local configuration, credentials, patient cache, and runtime logs
+.env
+.env.*
+!.env.example
+credentials.bin
+data.json
+ResidentView 凭据.txt
+*.log
+logs/
+
+# Internal source material and user-provided documents
+*.txt
+
+# Dependencies and generated installers / application bundles
+node_modules/
+release/
+release-win7/
+release-*/
+packaging-app-*/
+*.exe
+*.blockmap
+
+# Local OS/editor files
+.DS_Store
+Thumbs.db

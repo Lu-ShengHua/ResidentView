@@ -1,0 +1,29 @@
+electronVersion: 22.3.27
+appId: cn.hospital.residentview.win7
+productName: ResidentView 住院患者看板 Win7
+artifactName: ResidentView 住院患者看板 Win7 Setup ${version}.${ext}
+directories:
+  output: release-win7
+files:
+  - electron-main.js
+  - preload.js
+  - server.js
+  - compat-fetch.js
+  - public/**/*
+  - package.json
+  - .env.example
+extraResources:
+  - from: .env.example
+    to: .env.example
+win:
+  executableName: ResidentView Win7
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false

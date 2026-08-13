@@ -1,0 +1,11 @@
+.imaging-pending {
+  display: inline-block !important;
+  margin-top: 5px !important;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+}
+.imaging-pending.scheduled { color: #1769aa; background: #e7f3ff; }
+.imaging-pending.performed { color: #8a5912; background: #fff3d8; }
+.imaging-pending.unscheduled { color: #7b4e55; background: #f7e9ec; }
+.imaging-pending.unavailable { color: #687786; background: #edf1f4; }
