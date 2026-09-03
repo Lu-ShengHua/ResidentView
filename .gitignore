@@ -2,8 +2,10 @@
 .env
 .env.*
 !.env.example
+!.env.release.example
 credentials.bin
 data.json
+data.enc
 ResidentView 凭据.txt
 *.log
 logs/
@@ -19,6 +21,10 @@ release-*/
 packaging-app-*/
 *.exe
 *.blockmap
+**/bin/
+**/obj/
+relay/publish/
+relay/publish-*/
 
 # Local OS/editor files
 .DS_Store

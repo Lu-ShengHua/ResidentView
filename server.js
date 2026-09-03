@@ -4,20 +4,27 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const fetch = globalThis.fetch || require("./compat-fetch");
+const { RemoteAgent } = require("./remote/agent");
 
 loadEnv();
 const PORT = Number(process.env.PORT || 3100);
 const DEMO = process.env.DEMO_MODE !== "false";
+const SCHEDULE_EXAM_CLASSES="超声,CT,泌尿外科,磁共振,放射,肺功能,心电图,老年医学,超声心动";
 const publicDir = path.join(__dirname, "public");
 const stateFile = path.join(process.env.RESIDENTVIEW_DATA_DIR || __dirname, "data.json");
+const encryptedStateFile = path.join(process.env.RESIDENTVIEW_DATA_DIR || __dirname, "data.enc");
 const logDir = path.join(process.env.RESIDENTVIEW_DATA_DIR || __dirname, "logs");
 const logFile = path.join(logDir, "residentview.log");
-let patients = readState();
+const scheduleLogFile = path.join(logDir, "预约系统.log");
+let patients = readState().map(patient=>({...patient,schedulePageUrl:patient.schedulePageUrl||schedulePageUrl(patient.id)}));
 let tokenCache = { value: null, expiresAt: 0, revision: "" };
 let scheduleTokenCache = { value: null, expiresAt: 0, revision: "" };
 
 function log(level, event, detail = {}) {
   try { fs.mkdirSync(logDir, { recursive:true }); const entry={time:new Date().toISOString(),level,event,...detail}; fs.appendFileSync(logFile, JSON.stringify(entry)+"\n", "utf8"); } catch { /* 日志写入失败不影响只读查询 */ }
+}
+function scheduleLog(level, event, detail = {}) {
+  try { fs.mkdirSync(logDir, { recursive:true }); const entry={time:new Date().toISOString(),level,event,...detail}; fs.appendFileSync(scheduleLogFile, JSON.stringify(entry)+"\n", "utf8"); } catch { /* 专用日志写入失败不影响只读查询 */ }
 }
 async function safeFetch(operation, url, options) {
   try { return await fetch(url, options); } catch (error) { const target = new URL(url); const cause=error.cause || {}; log("error", "network_failure", {operation, target:`${target.protocol}//${target.host}${target.pathname}`, code:cause.code || "", message:error.message}); throw Error(`${operation} 网络连接失败；请查看本机日志 residentview.log`); }
@@ -30,8 +37,11 @@ function loadEnv() {
     const m = line.match(/^\s*([A-Z0-9_]+)=(.*)$/); if (m && !process.env[m[1]]) process.env[m[1]] = m[2].trim();
   }
 }
-function readState() { try { return JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return []; } }
-function saveState() { fs.writeFileSync(stateFile, JSON.stringify(patients, null, 2)); }
+function stateKey(){const value=Buffer.from(process.env.RESIDENTVIEW_STATE_KEY||"","base64");return value.length===32?value:null}
+function decryptState(){const envelope=JSON.parse(fs.readFileSync(encryptedStateFile,"utf8")),key=stateKey();if(!key)throw Error("Encrypted state key unavailable");const decipher=crypto.createDecipheriv("aes-256-gcm",key,Buffer.from(envelope.nonce,"base64"));decipher.setAuthTag(Buffer.from(envelope.tag,"base64"));return JSON.parse(Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext,"base64")),decipher.final()]).toString("utf8"))}
+function readState() { if(stateKey()&&fs.existsSync(encryptedStateFile)){try{return decryptState()}catch(error){log("warn","encrypted_state_read_failed",{message:error.message})}}try{return JSON.parse(fs.readFileSync(stateFile,"utf8"))}catch{return []} }
+function saveState() { const key=stateKey();if(!key){const temporary=`${stateFile}.tmp`;fs.writeFileSync(temporary,JSON.stringify(patients,null,2));fs.renameSync(temporary,stateFile);return}const nonce=crypto.randomBytes(12),cipher=crypto.createCipheriv("aes-256-gcm",key,nonce),clear=Buffer.from(JSON.stringify(patients)),ciphertext=Buffer.concat([cipher.update(clear),cipher.final()]),envelope={version:1,nonce:nonce.toString("base64"),ciphertext:ciphertext.toString("base64"),tag:cipher.getAuthTag().toString("base64")},temporary=`${encryptedStateFile}.tmp`;fs.writeFileSync(temporary,JSON.stringify(envelope));fs.renameSync(temporary,encryptedStateFile);decryptState();if(fs.existsSync(stateFile))fs.unlinkSync(stateFile); }
+if(stateKey()&&fs.existsSync(stateFile))try{saveState();log("info","state_encryption_migrated");}catch(error){log("error","state_encryption_migration_failed",{message:error.message});}
 function json(res, status, body) { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); res.end(JSON.stringify(body)); }
 function text(res, status, body, type) { res.writeHead(status, { "Content-Type": type }); res.end(body); }
 function body(req) { return new Promise((resolve, reject) => { let s=""; req.on("data", c => { s += c; if (s.length > 1e6) reject(Error("Request too large")); }); req.on("end", () => { try { resolve(s ? JSON.parse(s) : {}); } catch { reject(Error("Invalid JSON")); } }); }); }
@@ -73,7 +83,9 @@ const SCHEDULE_AES_KEY = process.env.SCHEDULE_AES_KEY || "1472583690ABCDEF";
 const SCHEDULE_AES_IV = process.env.SCHEDULE_AES_IV || "0102030405060708";
 const SCHEDULE_RSA_PUBLIC = process.env.SCHEDULE_RSA_PUBLIC || "MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAIVwAZ2E+O7qVmGPrBrVFVfe93V1bkLrV9LTbEA0tqPLgZzg/BPYQs0j02LZZ9+E6Zdj77iw1i37t6mNx5Xih4ECAwEAAQ==";
 const SCHEDULE_RSA_PRIVATE = process.env.SCHEDULE_RSA_PRIVATE || "MIIBVAIBADANBgkqhkiG9w0BAQEFAASCAT4wggE6AgEAAkEAjoS58XGU1pP+SEiJPxe9tjNiTE3orbr5I2fHtWp64p5Xsa14Yw5apqIaBNL6ot7B+FMCN7514vQhdFOs+kKvKQIDAQABAkB08eJmhc4dGYlRpPvB4uhQJu/lLxTb4g3niJQugDZf11aF2R7pBEl3zPDkXbw9KE+DbvIA5U0IkzRpZg46nIAFAiEAy1WTzlY3qxrr+ioeQneFMQW6rJQ6VqRYdelJ5JpKttMCIQCzbqc5tD3sFVUm3DPVXsE68B4SNCPt0puW1481foz8kwIgI1HiMt1XHim3A+V9DB6mzDUqj//Pgm1Z0GGNrGAAynECIGqtuxZ/puEZvcqg2OBeuZuE7xv7i/D1ajPAbRBs8P2pAiEAwAzXmWWOiQVU7YRx5xF+efmysrui5V9Unn8WT9rKX/A=";
-function requireScheduleConfig(keys=["SCHEDULE_APP_ID","SCHEDULE_LICENSE","SCHEDULE_AES_KEY","SCHEDULE_AES_IV","SCHEDULE_RSA_PUBLIC","SCHEDULE_RSA_PRIVATE"]) { requireConfig(keys); }
+function requireScheduleConfig() {
+  if(!SCHEDULE_APP_ID || !SCHEDULE_LICENSE || !SCHEDULE_AES_KEY || !SCHEDULE_AES_IV || !SCHEDULE_RSA_PUBLIC || !SCHEDULE_RSA_PRIVATE) throw Error("缺少检查预约加密配置");
+}
 
 function schedulePem(type, value) {
   const label=type === "public" ? "PUBLIC KEY" : "PRIVATE KEY";
@@ -105,10 +117,37 @@ async function schedulePost(pathname,data,token="") {
   const base=String(process.env.SCHEDULE_API_BASE || "http://172.27.105.32:8080/scheduleApi").replace(/\/$/,"");
   const headers={"Content-Type":"application/json"};
   if(token){headers.token=token;headers.Authorization=token.startsWith("Bearer ")?token:`Bearer ${token}`;}
-  const response=await safeFetch("检查预约查询",`${base}${pathname}`,{method:"POST",headers,body:JSON.stringify(scheduleEnvelope(data))});
-  const raw=await response.json().catch(()=>({}));
+  const startedAt=Date.now(),requestDetail={pathname,base,hasToken:Boolean(token),sickId:data?.sickId?String(data.sickId):undefined,historyFlag:data?.historyFlag||"current",reqDateStart:data?.reqDateStart,reqDateEnd:data?.reqDateEnd};
+  scheduleLog("info","schedule_request_started",requestDetail);
+  let response;
+  try{response=await fetch(`${base}${pathname}`,{method:"POST",headers,body:JSON.stringify(scheduleEnvelope(data))});}
+  catch(error){const cause=error.cause||{};scheduleLog("error","schedule_network_failure",{...requestDetail,durationMs:Date.now()-startedAt,code:cause.code||"",message:error.message});throw Error("检查预约网络连接失败；请查看日志目录中的预约系统.log");}
+  const responseText=await response.text().catch(()=>"");
+  scheduleLog(response.ok?"info":"error","schedule_http_response",{...requestDetail,status:response.status,durationMs:Date.now()-startedAt,contentType:response.headers?.get?.("content-type")||"",responseBytes:Buffer.byteLength(responseText||"","utf8")});
+  let raw={};
+  try{raw=responseText?JSON.parse(responseText):{};}catch(error){scheduleLog("error","schedule_response_json_failed",{...requestDetail,status:response.status,message:error.message,responsePreview:String(responseText).slice(0,160)});throw Error("检查预约响应不是有效 JSON");}
   if(!response.ok)throw Error(`检查预约查询失败（${response.status}）`);
-  return scheduleDecrypt(raw);
+  let decrypted;
+  try{decrypted=scheduleDecrypt(raw);}catch(error){scheduleLog("error","schedule_response_decrypt_failed",{...requestDetail,message:error.message,rawSummary:schedulePayloadSummary(raw)});throw Error("检查预约响应解密失败");}
+  const summary=schedulePayloadSummary(decrypted);
+  scheduleLog("info","schedule_response_summary",{...requestDetail,...summary});
+  const failure=scheduleBusinessFailure(decrypted);
+  if(failure){scheduleLog("error","schedule_business_failure",{...requestDetail,...summary,message:failure});throw Error(`检查预约接口返回失败：${failure}`);}
+  return decrypted;
+}
+function schedulePayloadSummary(payload) {
+  const object=payload&&typeof payload==="object"&&!Array.isArray(payload)?payload:{};
+  const rowInfo=scheduleRowsInfo(payload);
+  const primitive=(names)=>{for(const name of names){const value=object[name];if(["string","number","boolean"].includes(typeof value))return String(value).slice(0,160)}return ""};
+  return {topLevelType:Array.isArray(payload)?"array":typeof payload,topLevelKeys:Object.keys(object).slice(0,40),code:primitive(["code","statusCode","resultCode","errorCode"]),success:primitive(["success","ok"]),message:primitive(["message","msg","errorMsg","errorMessage","error"]),rowPath:rowInfo.path,rowCount:rowInfo.rows.length};
+}
+function scheduleBusinessFailure(payload) {
+  if(!payload||typeof payload!=="object"||Array.isArray(payload))return "";
+  if(payload.success===false||payload.ok===false)return String(payload.message||payload.msg||payload.errorMessage||payload.error||"服务端返回 success=false");
+  const code=payload.code??payload.statusCode??payload.resultCode??payload.errorCode;
+  if(code!==undefined&&code!==null&&String(code).trim()&&!/^(?:0|00|0000|200|SUCCESS|OK)$/i.test(String(code).trim()))return String(payload.message||payload.msg||payload.errorMessage||payload.error||`业务返回码 ${code}`);
+  const message=String(payload.message||payload.msg||payload.errorMessage||payload.error||"");
+  return /token|令牌|授权|未登录|登录失效|过期|unauthori[sz]ed|forbidden|\berror\b|失败|异常/i.test(message)?message:"";
 }
 function deepValue(object,names) {
   if(object===null||object===undefined)return "";
@@ -119,7 +158,7 @@ function deepValue(object,names) {
 }
 async function scheduleToken() {
   const revision=process.env.RESIDENTVIEW_AUTH_REVISION || "0";
-  if(scheduleTokenCache.value&&scheduleTokenCache.revision===revision&&Date.now()<scheduleTokenCache.expiresAt)return scheduleTokenCache.value;
+  if(scheduleTokenCache.value&&scheduleTokenCache.revision===revision&&Date.now()<scheduleTokenCache.expiresAt){scheduleLog("info","schedule_token_cache_hit",{expiresInSeconds:Math.max(0,Math.round((scheduleTokenCache.expiresAt-Date.now())/1000))});return scheduleTokenCache.value;}
   const userId=process.env.SCHEDULE_USER_ID || "Y05275", userName=process.env.SCHEDULE_USER_NAME || "卢盛华";
   const result=await schedulePost("/getToken",{userId,userName,staffNo:userId,appId:SCHEDULE_APP_ID,license:SCHEDULE_LICENSE});
   const token=String(typeof result==="string"?result:deepValue(result,["token","accessToken","access_token"])).trim();
@@ -127,14 +166,19 @@ async function scheduleToken() {
   let expiresAt=Date.now()+23*3600e3;
   try{const payload=JSON.parse(Buffer.from(token.split(".")[1],"base64url").toString("utf8"));if(Number(payload.exp))expiresAt=Math.min(expiresAt,Number(payload.exp)*1000-300000);}catch{}
   scheduleTokenCache={value:token,expiresAt,revision};
+  scheduleLog("info","schedule_token_refreshed",{expiresInSeconds:Math.max(0,Math.round((expiresAt-Date.now())/1000))});
   return token;
 }
-function scheduleRows(payload) {
-  if(Array.isArray(payload))return payload;
-  if(!payload||typeof payload!=="object")return [];
-  for(const key of ["rows","list","records","applyList","result","data"]){const value=payload[key];if(Array.isArray(value))return value;const nested=scheduleRows(value);if(nested.length)return nested;}
-  return [];
+function scheduleRowsInfo(payload,path="$",seen=new Set()) {
+  if(Array.isArray(payload))return {rows:payload,path};
+  if(!payload||typeof payload!=="object"||seen.has(payload))return {rows:[],path:""};
+  seen.add(payload);
+  const preferred=["rows","list","records","applyList","result","data"];
+  for(const key of preferred){if(!(key in payload))continue;const found=scheduleRowsInfo(payload[key],`${path}.${key}`,seen);if(found.rows.length||Array.isArray(payload[key]))return found;}
+  for(const [key,value]of Object.entries(payload)){if(preferred.includes(key))continue;const found=scheduleRowsInfo(value,`${path}.${key}`,seen);if(found.rows.length)return found;}
+  return {rows:[],path:""};
 }
+function scheduleRows(payload) { return scheduleRowsInfo(payload).rows; }
 function dateOnly(value) {
   const date=new Date(value);if(!Number.isFinite(date.getTime()))return "";
   return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
@@ -152,15 +196,77 @@ async function scheduleAppointments(sickId,admission) {
     schedulePost("/schedule/patient/examApplyList",query,token),
     schedulePost("/schedule/patient/examApplyList",{...query,historyFlag:"2"},token)
   ]);
+  scheduleLog("info","schedule_branches_complete",{sickId:String(sickId),branches:results.map((result,index)=>({branch:index===0?"current":"history",status:result.status,message:result.status==="rejected"?String(result.reason?.message||result.reason):undefined}))});
   const successful=results.filter(result=>result.status==="fulfilled");
   if(!successful.length)throw results[0].reason;
-  const groups=successful.map(result=>scheduleRows(result.value));
+  const groups=results.map(result=>result.status==="fulfilled"?scheduleRows(result.value):[]);
   const unique=new Map();for(const item of groups.flat()){const key=[item.applyNo,item.mergeNo,item.orderNo,item.itemNameStr,item.scheduleDate,item.scheduleApm].filter(Boolean).join("|")||JSON.stringify(item);unique.set(key,item);}
   log("info","schedule_summary",{sickId:String(sickId),currentAppointmentCount:groups[0]?.length||0,historyAppointmentCount:groups[1]?.length||0,appointmentCount:unique.size});
+  scheduleLog("info","schedule_appointment_summary",{sickId:String(sickId),currentAppointmentCount:groups[0]?.length||0,historyAppointmentCount:groups[1]?.length||0,appointmentCount:unique.size});
   return [...unique.values()];
 }
 function imagingResultText(item) {
   return ["diagnoseComments","examConclusion","examDiagnosis","examResult","reportResult","reportText","impression","findings","result","text","reportContent"].map(key=>item?.[key]).find(value=>value!==undefined&&value!==null&&String(value).trim()&&!/^(?:null|undefined|--|暂无)$/i.test(String(value).trim())) || "";
+}
+function imagingName(item) { return item?.examItemName || item?.itemName || item?.examName || item?.orderName || item?.title || ""; }
+const PACS_VIEWER_ORIGIN="http://192.192.1.91",PACS_VIEWER_PATH="/webpacs/2dimage/";
+function normalizePacsUrl(value){try{const url=new URL(String(value||"").replace(/&amp;/gi,"&"));if(url.protocol!=="http:"||url.hostname!=="192.192.1.91"||url.pathname!==PACS_VIEWER_PATH||!/^\d{8,}$/.test(url.searchParams.get("checkserialnum")||""))return "";return url.href}catch{return ""}}
+function imagingPacsUrl(item){
+  if(!item||typeof item!=="object")return "";
+  for(const value of Object.values(item)){const text=String(value??"").replace(/&amp;/gi,"&"),match=text.match(/http:\/\/192\.192\.1\.91\/webpacs\/2dimage\/\?[^'"\s)<>]+/i),direct=normalizePacsUrl(match?.[0]||text);if(direct)return direct}
+  let serialEntry=Object.entries(item).find(([key,value])=>/(?:check|exam).*serial.*(?:num|no)|checkserialnum|^examId$/i.test(key)&&/^\d{8,}$/.test(String(value||"").trim()));
+  if(!serialEntry){const pathEntry=Object.entries(item).find(([key])=>/^(?:examImgPath|examRptPath)$/i.test(key));const serial=String(pathEntry?.[1]||"").match(/(?:checkserialnum=)?(\d{8,})/i)?.[1];if(serial)serialEntry=[pathEntry[0],serial]}
+  if(!serialEntry)return "";
+  const url=new URL(PACS_VIEWER_PATH,PACS_VIEWER_ORIGIN);url.searchParams.set("checkserialnum",String(serialEntry[1]).trim());return url.href;
+}
+function schedulePageUrl(patientId){const id=String(patientId||"").trim();if(!validPatientId(id))return "";let origin="http://172.27.105.32:8080";try{origin=new URL(process.env.SCHEDULE_API_BASE||`${origin}/scheduleApi`).origin}catch{}const query=new URLSearchParams({sick_id:id,exam_class:SCHEDULE_EXAM_CLASSES,patient_source:"住院",user_id:process.env.SCHEDULE_USER_ID||"Y05275",user_name:process.env.SCHEDULE_USER_NAME||"卢盛华"});return `${origin}/#/clinicsche?${query}`}
+function imagingTimeSignature(item) {
+  const source=[item?.examDate,item?.examRptDate,item?.reportDate,item?.examApplyDate,item?.appointmentDate,item?.scheduleDate,item?.reqDate,item?.orderDate,item?.date].find(value=>String(value||"").trim()) || "";
+  const date=String(source).match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}/)?.[0]?.replace(/\//g,"-") || "";
+  const time=String(source).match(/\d{1,2}:\d{2}/)?.[0] || String(item?.appointmentApm || item?.scheduleApm || "").match(/\d{1,2}:\d{2}/)?.[0] || "";
+  return date ? `${date}${time ? ` ${time}` : ""}` : "";
+}
+function mergeDuplicateImagingReports(items) {
+  const exact=[];
+  for(const item of items||[]) {
+    const name=normalizeMatchText(imagingName(item)),time=imagingTimeSignature(item);
+    const index=name&&time?exact.findIndex(candidate=>normalizeMatchText(imagingName(candidate))===name&&imagingTimeSignature(candidate)===time):-1;
+    if(index<0){exact.push(item);continue;}
+    const prior=exact[index],priorText=imagingResultText(prior),nextText=imagingResultText(item);
+    if(nextText&&(!priorText||String(nextText).length>=String(priorText).length)){
+      const merged={...prior,...item};
+      delete merged.pendingResultStatus;delete merged.appointmentMatched;delete merged.appointmentDate;delete merged.appointmentApm;delete merged.scheduleStatus;
+      exact[index]=merged;
+    }
+  }
+
+  // EMR 的申请时间与正式报告时间经常相差一天。对同名检查，若一个条目有
+  // 正文报告，另一个只是预约/待结果占位，则保留报告而移除占位；不同名或相隔
+  // 两天以上的同类检查仍会分别保留，避免把重复开立的检查错误合并。
+  const reports=exact.filter(item=>imagingResultText(item));
+  return exact.filter(item=>{
+    if(imagingResultText(item))return true;
+    const name=normalizeMatchText(imagingName(item));
+    if(!name)return true;
+    const timestamp=imagingTimestamp(item);
+    return !reports.some(report=>{
+      const reportName=normalizeMatchText(imagingName(report)),score=imagingNameSimilarity(name,reportName);
+      if(score<1)return false;
+      const reportTimestamp=imagingTimestamp(report);
+      return !Number.isFinite(timestamp)||!Number.isFinite(reportTimestamp)||Math.abs(timestamp-reportTimestamp)<=2*864e5;
+    });
+  });
+}
+function imagingTimestamp(item){
+  const source=[item?.examRptDate,item?.reportDate,item?.examDate,item?.examApplyDate,item?.appointmentDate,item?.scheduleDate,item?.reqDate,item?.orderDate,item?.date].find(value=>String(value||"").trim())||"";
+  const timestamp=Date.parse(String(source).replace(/\//g,"-"));
+  return Number.isFinite(timestamp)?timestamp:NaN;
+}
+function imagingNameSimilarity(left,right){
+  if(!left||!right)return 0;
+  if(left===right)return 1;
+  if(left.includes(right)||right.includes(left))return .96;
+  return subsequenceSimilarity(left,right);
 }
 function appointmentItems(items) {
   const result=[];for(const parent of items||[]){result.push(parent);let children=parent.items||parent.itemList||parent.examItems;try{if(typeof children==="string")children=JSON.parse(children)}catch{}if(Array.isArray(children))for(const child of children)result.push({...parent,...child,items:undefined,itemList:undefined,examItems:undefined});}return result;
@@ -196,7 +302,7 @@ function scheduleAppointmentDeadline(appointment) {
   return new Date(`${day}T${String(hour).padStart(2,"0")}:${String(minute).padStart(2,"0")}:00+08:00`).getTime();
 }
 function enrichImagingAppointments(imaging,appointments,now=Date.now()) {
-  return (imaging||[]).map(item=>{if(imagingResultText(item))return item;const appointment=appointmentForImaging(item,appointments);if(!appointment)return {...item,pendingResultStatus:"未预约",appointmentMatched:false};const appointmentDate=appointment.scheduleDate||appointment.appointmentDate||"",appointmentApm=appointment.scheduleApm||appointment.scheduleTime||appointment.timeSlot||"",deadline=scheduleAppointmentDeadline(appointment),time=[appointmentDate,appointmentApm].filter(Boolean).join(" ");return {...item,appointmentMatched:true,appointmentDate,appointmentApm,scheduleStatus:appointment.scheduleStatus||appointment.status||"",pendingResultStatus:Number.isFinite(deadline)&&now>deadline?"已做，结果未出":`已预约，时间${time||"待定"}`};});
+  return (imaging||[]).map(item=>{if(imagingResultText(item))return item;const appointment=appointmentForImaging(item,appointments);if(!appointment)return {...item,pendingResultStatus:"未预约",appointmentMatched:false};const appointmentDate=appointment.scheduleDate||appointment.appointmentDate||"",appointmentApm=appointment.scheduleApm||appointment.scheduleTime||appointment.timeSlot||"",deadline=scheduleAppointmentDeadline(appointment),time=[appointmentDate,appointmentApm].filter(Boolean).join(" ");return {...item,appointmentMatched:true,appointmentDate,appointmentApm,scheduleStatus:appointment.scheduleStatus||appointment.status||"",pendingResultStatus:Number.isFinite(deadline)&&now>deadline?"已查，结果未出":`已预约，时间${time||"待定"}`};});
 }
 async function livePatient(mrn, previous) {
   const token = await emrToken(), base = { businessFieldCode:process.env.EMR_BUSINESS_FIELD_CODE, hosPatRegNo:mrn };
@@ -223,23 +329,27 @@ async function livePatient(mrn, previous) {
     cmisPatientLocation({pid:mrn,vid:cmisVid,ward:enc.wardCode || enc.encDeptCode || "",hospitalCode:process.env.EMR_BUSINESS_FIELD_CODE}).catch(error=>{log("warn","cmis_patient_location_failed",{message:error.message});return {}})
   ]);
   const emrData = {...base, hdcPatientId:found.hdcPatientId, hdcEncId:enc.hdcEncId, hosEncId:enc.hosEncId};
-  const [orders, imaging, labReports, notes] = await Promise.all([emrPost(token,"MES0005",emrData).catch(error=>{log("warn","orders_failed",{message:error.message});return {}}), emrPost(token,"MES0012",emrData).catch(error=>{log("warn","imaging_failed",{message:error.message});return {}}), emrPost(token,"MES0024",emrData).catch(error=>{log("warn","lab_report_list_failed",{message:error.message});return {}}), inpatientDocuments(mrn, enc).catch(error=>{log("error","inpatient_documents_failed",{message:error.message});return []})]);
-  const labs = await emrLabDetails(token, emrData, rows(labReports));
+  const [orders, imaging, notes, labs] = await Promise.all([emrPost(token,"MES0005",emrData).catch(error=>{log("warn","orders_failed",{message:error.message});return {}}), emrPost(token,"MES0012",emrData).catch(error=>{log("warn","imaging_failed",{message:error.message});return {}}), inpatientDocuments(mrn, enc).catch(error=>{log("error","inpatient_documents_failed",{message:error.message});return []}), priLabResults(mrn).catch(error=>{log("warn","pri_lab_results_failed",{message:error.message});return []})]);
   const currentVitals=vitals.filter(item=>item.metric!=="other"), currentNursing=[...vitals.filter(item=>item.metric==="other"),...nursingRecords];
-  const cmisItems=[...currentVitals,...currentNursing], cmisWard=cmisPatient.cmisWard || cmisItems.find(item=>item.cmisWard)?.cmisWard || previous?.cmisWard || "", cmisBed=cmisPatient.cmisBed || cmisItems.find(item=>item.cmisBed)?.cmisBed || normalizeCmisBed(enc.bedNo) || previous?.cmisBed || "", cmisInpNo=cmisPatient.cmisInpNo || previous?.cmisInpNo || "", cmisWardCode=cmisPatient.cmisWardCode || previous?.cmisWardCode || "", diagnosis=enc.diagnoseInfo || found.diagnoseName || "—", primaryDiagnosis=firstAdmissionDiagnosis(notes,diagnosis) || previous?.primaryDiagnosis || "";
+  const cmisItems=[...currentVitals,...currentNursing], cmisWard=cmisPatient.cmisWard || cmisItems.find(item=>item.cmisWard)?.cmisWard || previous?.cmisWard || "", cmisBed=cmisPatient.cmisBed || cmisItems.find(item=>item.cmisBed)?.cmisBed || normalizeCmisBed(enc.bedNo) || previous?.cmisBed || "", cmisInpNo=cmisPatient.cmisInpNo || previous?.cmisInpNo || "", cmisWardCode=cmisPatient.cmisWardCode || previous?.cmisWardCode || "", freshDiagnosis=meaningfulDiagnosis(enc.diagnoseInfo) || meaningfulDiagnosis(found.diagnoseName), diagnosis=freshDiagnosis || meaningfulDiagnosis(previous?.diagnosis) || "—", primaryDiagnosis=meaningfulDiagnosis(firstAdmissionDiagnosis(notes,freshDiagnosis)) || meaningfulDiagnosis(previous?.primaryDiagnosis) || meaningfulDiagnosis(diagnosis) || "";
   // The scheduling system accepts the EMR registration number (M…|visit) as
   // its primary patient identifier. A CMIS six-digit case number may belong
   // to the same patient but can return a valid empty schedule response.
-  const imagingRows=rows(imaging),schedulerPatientId=/^M[\w-]+$/i.test(mrn)?mrn:(cmisInpNo || normalizeCmisInpNo(found.inpNo,found.inpatientNo,found.medicalRecordNo,enc.inpNo,enc.inpatientNo,enc.hosPatRegNo) || (/^\d{6}$/.test(mrn)?mrn:""));
+  const imagingRows=rows(imaging).map(item=>{const pacsUrl=imagingPacsUrl(item);return pacsUrl?{...item,pacsUrl}:item}),schedulerPatientId=/^M[\w-]+$/i.test(mrn)?mrn:(cmisInpNo || normalizeCmisInpNo(found.inpNo,found.inpatientNo,found.medicalRecordNo,enc.inpNo,enc.inpatientNo,enc.hosPatRegNo) || (/^\d{6}$/.test(mrn)?mrn:""));
+  log("info","imaging_pacs_summary",{recordCount:imagingRows.length,pacsLinkedCount:imagingRows.filter(item=>item.pacsUrl).length,fieldKeys:imagingRows[0]?Object.keys(imagingRows[0]).slice(0,80):[]});
   let enrichedImaging=imagingRows;
   if(schedulerPatientId&&imagingRows.some(item=>!imagingResultText(item))){
-    try{const appointments=await scheduleAppointments(schedulerPatientId,enc.encStartDate);enrichedImaging=enrichImagingAppointments(imagingRows,appointments);log("info","schedule_imaging_match_summary",{patientId:mrn,schedulerPatientId,emptyImagingCount:imagingRows.filter(item=>!imagingResultText(item)).length,appointmentCount:appointments.length,matchedCount:enrichedImaging.filter(item=>item.appointmentMatched).length,unmatchedCount:enrichedImaging.filter(item=>!imagingResultText(item)&&!item.appointmentMatched).length});}
-    catch(error){log("warn","schedule_lookup_failed",{sickId:schedulerPatientId?"available":"missing",message:error.message});}
+    try{const appointments=await scheduleAppointments(schedulerPatientId,enc.encStartDate);enrichedImaging=enrichImagingAppointments(imagingRows,appointments);const matchDetail={patientId:mrn,schedulerPatientId,emptyImagingCount:imagingRows.filter(item=>!imagingResultText(item)).length,appointmentCount:appointments.length,matchedCount:enrichedImaging.filter(item=>item.appointmentMatched).length,unmatchedCount:enrichedImaging.filter(item=>!imagingResultText(item)&&!item.appointmentMatched).length};log("info","schedule_imaging_match_summary",matchDetail);scheduleLog("info","schedule_imaging_match_summary",matchDetail);}
+    catch(error){log("warn","schedule_lookup_failed",{sickId:schedulerPatientId?"available":"missing",message:error.message});scheduleLog("warn","schedule_lookup_failed",{sickId:schedulerPatientId?String(schedulerPatientId):"missing",message:error.message});}
   }
-  const fresh=normalize({ id:mrn, name:found.patientName || previous?.name || "未命名", bed:enc.bedNo || previous?.bed || "—", ward:enc.encDeptName || previous?.ward || "—", cmisWard, cmisBed, cmisInpNo, cmisWardCode, primaryDiagnosis, admission:enc.encStartDate || previous?.admission || "—", diagnosis, vitals:currentVitals, nursing:currentNursing, orders:splitOrders(rows(orders)), imaging:enrichedImaging, labs, notes, visible:previous?.visible!==false, discharged:Boolean(enc.encEndDate || enc.dischargeDate || enc.outDate || enc.leaveDate) });
+  const consolidatedImaging=mergeDuplicateImagingReports(enrichedImaging);
+  if(consolidatedImaging.length!==enrichedImaging.length)log("info","imaging_report_duplicates_merged",{before:enrichedImaging.length,after:consolidatedImaging.length});
+  const sex=String(found.patGenderDesc||found.genderDesc||found.sexDesc||found.patientSex||found.gender||found.sex||previous?.sex||"").trim(),birthDate=String(found.patBirthDate||found.birthDate||found.birthday||found.dateOfBirth||found.patientBirthDate||previous?.birthDate||"").trim();
+  const fresh=normalize({ id:mrn, name:found.patientName || previous?.name || "未命名", sex, birthDate, bed:enc.bedNo || previous?.bed || "—", ward:enc.encDeptName || previous?.ward || "—", cmisWard, cmisBed, cmisInpNo, cmisWardCode, primaryDiagnosis, admission:enc.encStartDate || previous?.admission || "—", diagnosis, vitals:currentVitals, nursing:currentNursing, orders:splitOrders(rows(orders)), imaging:consolidatedImaging, labs, notes, schedulePageUrl:schedulePageUrl(mrn), visible:previous?.visible!==false, discharged:Boolean(enc.encEndDate || enc.dischargeDate || enc.outDate || enc.leaveDate) });
   return mergePatientIncremental(previous,fresh);
 }
-function firstDiagnosisText(value){const text=htmlText(value).replace(/^(?:初步诊断|入院诊断)\s*[：:]?\s*/,"").trim();if(!text)return "";const withoutNumber=text.replace(/^[（(]?\s*1\s*[）).、．:：]\s*/,"");return withoutNumber.split(/\s*(?:[；;]|[（(]?\s*2\s*[）).、．:：])\s*/)[0].replace(/[。；;，,：:\s]+$/g,"").trim()}
+function meaningfulDiagnosis(value){const text=htmlText(value).trim();return text&&!/^(?:[-—－]+|暂无|未获取|未命名|null|undefined)$/i.test(text)?text:""}
+function firstDiagnosisText(value){const text=htmlText(value).replace(/^(?:初步诊断|入院诊断)\s*[：:]?\s*/,"").trim();if(!meaningfulDiagnosis(text))return "";const withoutNumber=text.replace(/^[（(]?\s*1\s*[）).、．:：]\s*/,"");return meaningfulDiagnosis(withoutNumber.split(/\s*(?:[；;]|[（(]?\s*2\s*[）).、．:：])\s*/)[0].replace(/[。；;，,：:\s]+$/g,"").trim())}
 function firstAdmissionDiagnosis(notes,fallback=""){const admission=(notes||[]).find(note=>/入院记录/.test(String(note.title||"")));if(admission){const text=String(admission.text||""),match=["初步诊断","入院诊断"].map(label=>({label,index:text.lastIndexOf(label)})).filter(item=>item.index>=0).sort((a,b)=>b.index-a.index)[0];if(match){const section=text.slice(match.index,match.index+800).split(/(?:修正诊断|补充诊断|最后诊断|确定诊断|诊断依据|记录者|医师签名|住院医师|主治医师|上级医师|\bID\s*[：:])/)[0],diagnosis=firstDiagnosisText(section);if(diagnosis)return diagnosis}}return firstDiagnosisText(fallback)}
 async function emrLabDetails(token, emrData, reports) {
   const recent = (reports || []).slice(0, 50);
@@ -255,6 +365,14 @@ async function emrLabDetails(token, emrData, reports) {
   log("info","lab_detail_summary",{reportCount:recent.length,itemCount:items.length,fieldKeys:items[0]?Object.keys(items[0]).slice(0,20):[]});
   return items;
 }
+
+function priEnvelopeValue(value){let current=value;for(let depth=0;depth<5;depth++){if(typeof current==="string"){try{current=JSON.parse(current);continue}catch{return current}}if(!current||typeof current!=="object")return current;if(current.success===false)throw Error(current.ErrorInfo||current.msg||"PRI 检验接口返回失败");if(current.ResultDataValue!==undefined){current=current.ResultDataValue;continue}return current}return current}
+function priDate(value){const match=String(value||"").match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);if(!match)return String(value||"");const [,year,month,day,hour="00",minute="00",second="00"]=match;return `${year}-${month.padStart(2,"0")}-${day.padStart(2,"0")}T${hour.padStart(2,"0")}:${minute}:${second}+08:00`}
+function priText(value){return htmlText(value).replace(/&lt;/gi,"<").replace(/&gt;/gi,">").replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/&#(d+);/g,(_match,code)=>String.fromCharCode(Number(code))).trim()}
+function priLabGroup(name,items=[]){const text=`${name||""} ${(items||[]).map(item=>item.inspItemDesc||"").join(" ")}`;if(/全血细胞|血常规|白细胞|红细胞|血小板|网织红/.test(text))return "全血细胞分析";if(/尿常规|尿有形成分|尿沉渣/.test(text))return "尿液分析";if(/凝血|D-二聚体|纤维蛋白原|APTT|PT\b/.test(text))return "凝血功能";if(/乙型肝炎|丙型肝炎|梅毒|HIV|免疫缺陷病毒|感染筛查/.test(text))return "感染性疾病筛查";if(/肝功能|肾功能|胆红素|转氨酶|尿素|肌酐|尿酸|电解质|钾\(|钠\(|氯\(|总蛋白|白蛋白/.test(text))return "生化检验";if(/胆固醇|甘油三酯|高密度脂蛋白|低密度脂蛋白|血脂/.test(text))return "血脂分析";if(/ABO|RhD|血型/.test(text))return "血型鉴定";if(/降钙素原|C反应蛋白|淀粉样蛋白A|感染指标/.test(text))return "感染指标";const first=String(name||"").split(/[,，]/).map(item=>item.trim()).find(Boolean);return first||"其他检验"}
+function parsePriLabHtml(html,report={}){const table=String(html||"").match(/<table\b[^>]*id=["']normalxsl["'][^>]*>([\s\S]*?)<\/table>/i)?.[1]||"",items=[];for(const row of table.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi)){const cells=[...row[2].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(match=>priText(match[1]));if(cells.length<7||/^检验项目$/.test(cells[1]))continue;const code=row[1].match(/printResult\([^,]+,\s*['"]([^'"]+)/i)?.[1]||"",name=cells[1],value=cells[3],flag=cells[4],unit=cells[5],range=cells[6];if(!name||(!value&&!flag))continue;items.push({source:"PRI",reportId:String(report.ReportFormID||report.reportId||""),reportName:String(report.ItemName||report.reportName||""),inspectionDate:priDate(report.RECEIVEDATE||report.reportDate||""),reportDate:priDate(report.RECEIVEDATE||report.reportDate||""),inspItemCode:code,inspItemDesc:name,inspItemAbbr:cells[2],inspectionValue:value,inspAbnoFlag:flag,inspResultUnitCode:unit,inspResultRange:range})}const group=priLabGroup(report.ItemName,items);return items.map(item=>({...item,labGroup:group}))}
+async function priGet(pathname,params){const base=String(process.env.PRI_LAB_BASE||"http://132.147.10.56/pri").replace(/\/$/,""),url=new URL(`${base}${pathname}`);for(const [key,value]of Object.entries(params||{}))url.searchParams.set(key,String(value));const response=await safeFetch("PRI 检验查询",url.href,{headers:{Accept:"application/json,text/plain,*/*"}});if(!response.ok)throw Error(`PRI 检验查询失败（${response.status}）`);return priEnvelopeValue(await response.json())}
+async function priLabResults(patientId){const fields="RECEIVEDATE,CNAME,PatNo,Serialno,ItemName,SECTIONNO,CLIENTNO,SectionType,ReportFormID",start=new Date(Date.now()-7*864e5).toISOString().slice(0,10),where=`PATNO='${String(patientId).replace(/'/g,"''")}' and RECEIVEDATE>='${start}'`,payload=await priGet("/ServiceWCF/ReportFormService.svc/SelectReport",{page:1,start:0,limit:5000,fields,where}),reports=(Array.isArray(payload?.rows)?payload.rows:[]).sort((a,b)=>Date.parse(priDate(b.RECEIVEDATE))-Date.parse(priDate(a.RECEIVEDATE))),settled=await Promise.allSettled(reports.map(async report=>{const detail=await priGet("/ServiceWCF/ReportFormService.svc/PreviewReportExtPageName",{ReportFormID:report.ReportFormID,SectionNo:report.SECTIONNO,SectionType:report.SectionType,ModelType:"result"});return parsePriLabHtml(detail,report)})),items=settled.filter(result=>result.status==="fulfilled").flatMap(result=>result.value);for(const result of settled.filter(item=>item.status==="rejected"))log("warn","pri_lab_detail_failed",{message:result.reason?.message||"明细查询失败"});log("info","pri_lab_summary",{patientId,reportCount:reports.length,detailSuccessCount:settled.filter(result=>result.status==="fulfilled").length,itemCount:items.length,groupCount:new Set(items.map(item=>item.labGroup)).size});return items}
 function splitOrders(items) {
   const unique=new Map();
   for(const item of items||[]){
@@ -357,16 +475,19 @@ async function cmisNursingRecords({pid, vid}) {
   const servicePath={jarName:"",classPath:"",sqlId:"cmis.nursing_info.get",methodName:"interfaceDql"};
   const end=new Date(), start=new Date(Date.now()-7*864e5);
   const toDate=value=>value.toISOString().slice(0,10);
-  const jsonParam={patient_id:pid,visit_id:String(vid),dts:toDate(start),dte:toDate(end),filter:" t.normal_flag = 0"};
-  const form=new URLSearchParams({servicePath:JSON.stringify(servicePath),jsonParam:JSON.stringify(jsonParam),callInfo:JSON.stringify({licence:"Minimax-Jax-Rs-2020-07"})});
-  const response=await safeFetch("CMIS 一般护理记录查询",endpoint,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form});
-  if(!response.ok) throw Error(`CMIS 一般护理记录查询失败（${response.status}）`);
-  const raw=await response.json(), data=typeof raw.data==="string"?JSON.parse(raw.data):(raw.data||raw.rows||raw.result||raw);
-  const location=cmisLocation(data);
-  const records=(Array.isArray(data)?data:[]).filter(item=>item && item.info && item.info!=="换页").map(item=>({date:item.recording_datetime,title:"一般护理记录",text:htmlText(item.info),nurse:item.user_name || "",source:"CMIS_NURSING",cmisWard:normalizeCmisWard(item.ward_no,item.ward_code,item.ward_name,item.ward_id,location.ward),cmisBed:normalizeCmisBed(item.bed_no,item.bed_code,item.bed_name,item.bed_id,location.bed)})).filter(item=>item.text);
-  log("info","cmis_nursing_records_summary",{recordCount:records.length,fieldKeys:Array.isArray(data)&&data[0]?Object.keys(data[0]):[]});
+  const query=async(recordType,normalFlag)=>{const jsonParam={patient_id:pid,visit_id:String(vid),dts:toDate(start),dte:toDate(end),filter:` t.normal_flag = ${normalFlag}`},form=new URLSearchParams({servicePath:JSON.stringify(servicePath),jsonParam:JSON.stringify(jsonParam),callInfo:JSON.stringify({licence:"Minimax-Jax-Rs-2020-07"})}),response=await safeFetch(`CMIS ${recordType==="special"?"特殊":"一般"}护理记录查询`,endpoint,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form});if(!response.ok)throw Error(`CMIS ${recordType==="special"?"特殊":"一般"}护理记录查询失败（${response.status}）`);const raw=await response.json(),data=typeof raw.data==="string"?JSON.parse(raw.data):(raw.data||raw.rows||raw.result||raw);return {recordType,data:Array.isArray(data)?data:[]}};
+  const results=await Promise.allSettled([query("general",0),query("special",1)]),successful=results.filter(result=>result.status==="fulfilled").map(result=>result.value);
+  if(!successful.length)throw results[0].reason;
+  for(const result of results.filter(item=>item.status==="rejected"))log("warn","cmis_nursing_record_branch_failed",{message:result.reason?.message||"查询失败"});
+  const records=dedupeCmisNursingRecords(successful.flatMap(batch=>parseCmisNursingRows(batch.data,batch.recordType)));
+  log("info","cmis_nursing_records_summary",{recordCount:records.length,generalCount:records.filter(item=>item.recordType==="general").length,specialCount:records.filter(item=>item.recordType==="special").length,fieldKeys:successful.flatMap(batch=>batch.data.slice(0,1).flatMap(item=>Object.keys(item))).slice(0,80)});
   return records;
 }
+function parseCmisNursingRows(data,recordType="general"){
+  const location=cmisLocation(data),special=recordType==="special";
+  return (Array.isArray(data)?data:[]).filter(item=>item&&item.info&&item.info!=="换页").map(item=>({date:item.recording_datetime||item.recording_date,title:special?"特殊护理记录":"一般护理记录",text:htmlText(item.info),nurse:item.user_name||"",source:"CMIS_NURSING",recordType:special?"special":"general",normalFlag:item.normal_flag??(special?1:0),cmisWard:normalizeCmisWard(item.ward_no,item.ward_code,item.ward_name,item.ward_id,location.ward),cmisBed:normalizeCmisBed(item.bed_no,item.bed_code,item.bed_name,item.bed_id,location.bed)})).filter(item=>item.text);
+}
+function dedupeCmisNursingRecords(records){const unique=new Map;for(const item of records||[]){const key=[item.recordType,item.date,item.text,item.nurse].map(value=>String(value||"").trim()).join("|");if(!unique.has(key))unique.set(key,item)}return [...unique.values()]}
 const cmisWardCache=new Map();
 async function cmisWardProfile(profile,endpoint){
   const revision=process.env.RESIDENTVIEW_AUTH_REVISION||"",key=`${profile.username}|${profile.ward}|${revision}`;
@@ -388,19 +509,47 @@ function parseCmisRecords(records,fallbackWard="") {
   return (Array.isArray(records) ? records : []).flatMap(record => {
     const detail = typeof record.data === "string" ? JSON.parse(record.data) : (record.data || record);
     const entries = Array.isArray(detail) ? detail : [detail];
-    return entries.flatMap(item => ({ date:record.recording_date || item.recording_date, names:String(item.vital_signs || "").split(/[,，]/), values:String(item.vital_signs_values || "").split(/[,，]/), units:String(item.units || "").split(/[,，]/), cmisWard:normalizeCmisWard(item.ward_no,item.ward_code,item.ward_name,record.ward_no,record.ward_code,record.ward_name,location.ward), cmisBed:normalizeCmisBed(item.bed_no,item.bed_code,item.bed_name,record.bed_no,record.bed_code,record.bed_name,location.bed) })).flatMap(item => item.names.map((name,i) => ({date:item.date, label:String(name).trim(), metric:metric(name), value:Number(item.values[i]), unit:item.units[i] || "",cmisWard:item.cmisWard,cmisBed:item.cmisBed})));
+    return entries.flatMap(item => ({ date:record.recording_date || item.recording_date, names:String(item.vital_signs || "").split(/[,，]/), values:String(item.vital_signs_values || "").split(/[,，]/), units:String(item.units || "").split(/[,，]/), cmisWard:normalizeCmisWard(item.ward_no,item.ward_code,item.ward_name,record.ward_no,record.ward_code,record.ward_name,location.ward), cmisBed:normalizeCmisBed(item.bed_no,item.bed_code,item.bed_name,record.bed_no,record.bed_code,record.bed_name,location.bed) })).flatMap(item => item.names.flatMap((name,i) => parseCmisVitalEntry({date:item.date,label:String(name).trim(),rawValue:item.values[i],unit:item.units[i] || "",cmisWard:item.cmisWard,cmisBed:item.cmisBed})));
   }).filter(item => Number.isFinite(item.value)).map(item=>({...item,metric:item.metric||"other"}));
-  return normalized;
 }
-function metric(s) { s=String(s); if(/体温/.test(s)) return "temperature"; if(/心率|脉搏/.test(s)) return "heartRate"; if(/收缩/.test(s)) return "systolic"; if(/舒张/.test(s)) return "diastolic"; if(/血糖/.test(s)) return "bloodGlucose"; if(/引流/.test(s)) return "drainage"; return null; }
+function parseCmisVitalEntry(entry){
+  const kind=metric(entry.label);
+  if(kind!=="intakeOutput")return [{...entry,metric:kind,value:Number(entry.rawValue)}];
+  const text=String(entry.rawValue||""),numbers=[...text.matchAll(/-?\d+(?:\.\d+)?/g)].map(match=>Number(match[0])),intake=/(?:入量|入\s*[:：]?\s*)\D*(-?\d+(?:\.\d+)?)/.exec(text)?.[1],output=/(?:出量|尿量|出\s*[:：]?\s*)\D*(-?\d+(?:\.\d+)?)/.exec(text)?.[1];
+  const entries=[];
+  if(intake!==undefined)entries.push({...entry,label:"入量",metric:"intake",value:Number(intake),unit:entry.unit||"mL"});
+  if(output!==undefined)entries.push({...entry,label:"出量",metric:"output",value:Number(output),unit:entry.unit||"mL"});
+  if(!entries.length&&numbers.length>=2){entries.push({...entry,label:"入量",metric:"intake",value:numbers[0],unit:entry.unit||"mL"},{...entry,label:"出量",metric:"output",value:numbers[1],unit:entry.unit||"mL"});}
+  return entries;
+}
+function metric(s) { s=String(s); if(/体温/.test(s)) return "temperature"; if(/心率|脉搏/.test(s)) return "heartRate"; if(/收缩/.test(s)) return "systolic"; if(/舒张/.test(s)) return "diastolic"; if(/血糖/.test(s)) return "bloodGlucose"; if(/(?:出入量|入出量)/.test(s)) return "intakeOutput"; if(/(?:^|[^出])入量/.test(s)) return "intake"; if(/出量|尿量/.test(s)) return "output"; if(/引流/.test(s)) return "drainage"; return null; }
 function normalize(p) { return {...p, updatedAt:new Date().toISOString(), vitals:(p.vitals||[]).filter(x => Date.parse(x.date) >= Date.now()-7*864e5)}; }
 function recordKey(item,fields){for(const field of fields){const value=item?.[field];if(value!==undefined&&value!==null&&String(value).trim())return `${field}:${String(value).trim()}`}return JSON.stringify(item||{})}
 function mergeRecords(previous,next,fields){const merged=new Map();for(const item of [...(Array.isArray(previous)?previous:[]),...(Array.isArray(next)?next:[])]){if(!item)continue;const key=fields.map(field=>String(item[field]??"").trim()).filter(Boolean).join("|")||recordKey(item,fields);merged.set(key,{...(merged.get(key)||{}),...item})}return [...merged.values()]}
+function mergeLabRecords(previous,next){const fresh=Array.isArray(next)?next:[],prior=Array.isArray(previous)?previous:[],hasPri=fresh.some(item=>item?.source==="PRI"),base=hasPri?prior.filter(item=>item?.source==="PRI"):prior;return mergeRecords(base,fresh,["reportId","inspItemCode","inspectionDate","inspectionTime"])}
 function mergeOrders(previous,next){const prior=previous&&typeof previous==="object"&&!Array.isArray(previous)?previous:{long:[],short:Array.isArray(previous)?previous:[]},fresh=next&&typeof next==="object"&&!Array.isArray(next)?next:{long:[],short:Array.isArray(next)?next:[]};return {long:mergeRecords(prior.long,fresh.long,["orderName"]),short:mergeRecords(prior.short,fresh.short,["orderName"])}}
-function mergePatientIncremental(previous,fresh){if(!previous)return fresh;const merged={...previous,...fresh,vitals:mergeRecords(previous.vitals,fresh.vitals,["metric","date","label"]),nursing:mergeRecords(previous.nursing,fresh.nursing,["source","date","text"]),notes:mergeRecords(previous.notes,fresh.notes,["fileId","title","date"]),orders:mergeOrders(previous.orders,fresh.orders),imaging:mergeRecords(previous.imaging,fresh.imaging,["reportId","applyNo","examApplyNo","orderNo","examItemName","examRptDate"]),labs:mergeRecords(previous.labs,fresh.labs,["reportId","inspItemCode","inspectionDate","inspectionTime"]),lastRefreshError:"",lastRefreshAttemptAt:fresh.updatedAt};merged.vitals=merged.vitals.filter(item=>Date.parse(item.date)>=Date.now()-7*864e5);log("info","patient_incremental_merge",{id:fresh.id,vitals:merged.vitals.length,nursing:merged.nursing.length,notes:merged.notes.length,ordersLong:merged.orders.long.length,ordersShort:merged.orders.short.length,imaging:merged.imaging.length,labs:merged.labs.length});return merged}
+function resultEventDate(item){const date=item?.reportDate||item?.inspRptDate||item?.inspectionDate||item?.examRptDate||item?.examDate||item?.appointmentDate||item?.scheduleDate||item?.reqDate||item?.orderDate||item?.date||"",time=item?.inspectionTime||item?.appointmentApm||item?.scheduleApm||"";return date&&time&&!/[T ]\d{1,2}:\d{2}/.test(String(date))?`${date} ${time}`:date}
+function labReportIdentity(item){const reportId=String(item?.reportId||item?.inspRptId||item?.inspectionId||"").trim();if(reportId)return `report:${reportId}`;const name=String(item?.reportName||item?.labGroup||item?.inspItemDesc||item?.inspectionItemDesc||item?.itemName||"").trim(),date=String(resultEventDate(item)).slice(0,16);return `lab:${name}|${date}`}
+function imagingIdentity(item){const idFields=["reportId","applyNo","examApplyNo","reqNo","orderNo","examOrderNo","requisitionNo","mergeNo"];for(const field of idFields){const value=String(item?.[field]||"").trim();if(value)return `${field}:${value}`}return `imaging:${normalizeMatchText(imagingName(item))}|${String(resultEventDate(item)).slice(0,10)}`}
+function priorImagingItem(item,previous=[]){const identity=imagingIdentity(item),direct=(previous||[]).find(candidate=>imagingIdentity(candidate)===identity);if(direct)return direct;const name=normalizeMatchText(imagingName(item)),timestamp=imagingTimestamp(item);return (previous||[]).filter(candidate=>imagingNameSimilarity(name,normalizeMatchText(imagingName(candidate)))>=.96).sort((a,b)=>{const at=imagingTimestamp(a),bt=imagingTimestamp(b);return Number.isFinite(timestamp)?Math.abs(at-timestamp)-Math.abs(bt-timestamp):bt-at})[0]||null}
+function notificationName(item,type){if(type==="lab")return String(item?.reportName||item?.labGroup||item?.inspItemDesc||item?.inspectionItemDesc||item?.itemName||"检验项目").trim();return String(imagingName(item)||"检查项目").trim()}
+function collectResultNotifications(previous,fresh,createdAt=fresh?.updatedAt||new Date().toISOString()){
+  if(!previous)return [];
+  const generated=[],priorLabKeys=new Set((previous.labs||[]).map(labReportIdentity)),freshLabGroups=new Map();
+  for(const item of fresh.labs||[]){const key=labReportIdentity(item);if(!freshLabGroups.has(key))freshLabGroups.set(key,item)}
+  for(const [key,item]of freshLabGroups)if(!priorLabKeys.has(key))generated.push({id:`lab|${key}`,type:"lab",label:"新检验结果",name:notificationName(item,"lab"),eventDate:resultEventDate(item)||createdAt,createdAt});
+  for(const item of fresh.imaging||[]){const prior=priorImagingItem(item,previous.imaging),priorText=imagingResultText(prior),nextText=imagingResultText(item),priorStatus=String(prior?.pendingResultStatus||""),nextStatus=String(item?.pendingResultStatus||"");if(nextText&&!priorText)generated.push({id:`imaging-result|${imagingIdentity(item)}`,type:"imaging-result",label:"新检查报告",name:notificationName(item,"imaging"),eventDate:resultEventDate(item)||createdAt,createdAt});else if(/^已预约/.test(priorStatus)&&/^已(?:查|做)[，,]\s*结果未出/.test(nextStatus))generated.push({id:`imaging-status|${imagingIdentity(item)}|performed`,type:"imaging-status",label:"已查，结果未出",name:notificationName(item,"imaging"),eventDate:resultEventDate(item)||createdAt,createdAt});}
+  return generated;
+}
+function mergeResultNotifications(previous,fresh){const all=[...(Array.isArray(previous?.resultNotifications)?previous.resultNotifications:[]),...collectResultNotifications(previous,fresh)],unique=new Map;for(const item of all)if(item?.id)unique.set(item.id,{...(unique.get(item.id)||{}),...item});return [...unique.values()].sort((a,b)=>Date.parse(b.createdAt||b.eventDate||0)-Date.parse(a.createdAt||a.eventDate||0)).slice(0,500)}
+function mergePatientIncremental(previous,fresh){if(!previous)return {...fresh,resultNotifications:Array.isArray(fresh.resultNotifications)?fresh.resultNotifications:[]};const merged={...previous,...fresh,diagnosis:meaningfulDiagnosis(fresh.diagnosis)||meaningfulDiagnosis(previous.diagnosis)||"—",primaryDiagnosis:meaningfulDiagnosis(fresh.primaryDiagnosis)||meaningfulDiagnosis(previous.primaryDiagnosis)||meaningfulDiagnosis(fresh.diagnosis)||meaningfulDiagnosis(previous.diagnosis)||"",discharged:Boolean(previous.discharged||fresh.discharged),vitals:mergeRecords(previous.vitals,fresh.vitals,["metric","date","label"]),nursing:mergeRecords(previous.nursing,fresh.nursing,["source","date","text"]),notes:mergeRecords(previous.notes,fresh.notes,["fileId","title","date"]),orders:mergeOrders(previous.orders,fresh.orders),imaging:mergeDuplicateImagingReports(mergeRecords(previous.imaging,fresh.imaging,["reportId","applyNo","examApplyNo","orderNo","examItemName","examRptDate"])),labs:mergeLabRecords(previous.labs,fresh.labs),resultNotifications:mergeResultNotifications(previous,fresh),lastRefreshError:"",lastRefreshAttemptAt:fresh.updatedAt};merged.vitals=merged.vitals.filter(item=>Date.parse(item.date)>=Date.now()-7*864e5);log("info","patient_incremental_merge",{id:fresh.id,vitals:merged.vitals.length,nursing:merged.nursing.length,notes:merged.notes.length,ordersLong:merged.orders.long.length,ordersShort:merged.orders.short.length,imaging:merged.imaging.length,labs:merged.labs.length,newResults:collectResultNotifications(previous,fresh).length});return merged}
 function demoPatient(id) { const seed=[...id].reduce((a,c)=>a+c.charCodeAt(0),0), now=Date.now(), vs=[]; for(let d=6;d>=0;d--) for(let h of [8,16]) { const t=new Date(now-d*864e5);t.setHours(h,0,0,0); for(const [metric,base,wiggle,unit] of [["temperature",36.7,1,"°C"],["heartRate",78,22,"bpm"],["systolic",122,18,"mmHg"],["diastolic",76,12,"mmHg"]]) vs.push({date:t.toISOString(),metric,value:+(base+Math.sin((d+h+seed)/4)*wiggle).toFixed(1),unit}); } return normalize({id,name:`演示患者 ${id.slice(-3)}`,bed:`${(seed%30)+1}床`,ward:"心内科一病区",admission:new Date(now-10*864e5).toLocaleDateString("zh-CN"),diagnosis:"待医院接口返回",vitals:vs,notes:[{title:"入院记录",date:new Date(now-9*864e5).toISOString(),text:"演示模式：接入院内 EMR 后将在此展示已授权的入院记录及病程摘要。"},{title:"日常病程记录",date:new Date(now-1*864e5).toISOString(),text:"患者一般情况平稳，继续观察。"}],orders:[{orderName:"演示医嘱",orderDate:new Date(now-1*864e5).toISOString(),status:"执行中"}],imaging:[{examItemName:"胸部 CT（演示）",examRptDate:new Date(now-2*864e5).toISOString(),diagnoseComments:"接入后显示影像报告正文。"}],labs:[{name:"血常规（演示）",date:new Date(now-1*864e5).toISOString(),result:"接入后显示检验结果。"}]}); }
 
 async function refreshPatient(prior){try{return DEMO?mergePatientIncremental(prior,demoPatient(prior.id)):await livePatient(prior.id,prior)}catch(error){const attemptedAt=new Date().toISOString();log("warn","patient_refresh_preserved",{id:prior.id,message:error.message});return {...prior,lastRefreshAttemptAt:attemptedAt,lastRefreshError:error.message};}}
-const server=http.createServer(async(req,res)=>{ let url; try { url=new URL(req.url,`http://${req.headers.host}`); if(url.pathname.startsWith("/api/")){ if(req.method==="GET"&&url.pathname==="/api/patients") return json(res,200,{patients, demo:DEMO}); if(req.method==="POST"&&url.pathname==="/api/patients"){const input=await body(req),id=String(input.id||"").trim().toUpperCase();if(!validPatientId(id)) throw Error("患者 ID 应为 M 型登记号或六位数字");const prior=patients.find(patient=>patient.id===id),p=DEMO?mergePatientIncremental(prior,demoPatient(id)):await livePatient(id,prior);patients=[...patients.filter(x=>x.id!==id),p];saveState();return json(res,201,p);} const m=url.pathname.match(/^\/api\/patients\/([^/]+)\/refresh$/);if(req.method==="POST"&&m){const id=decodeURIComponent(m[1]),prior=patients.find(x=>x.id===id);if(!prior)throw Error("患者不存在");const p=await refreshPatient(prior);patients=patients.map(x=>x.id===id?p:x);saveState();return json(res,200,p);} if(req.method==="POST"&&url.pathname==="/api/refresh"){patients=await Promise.all(patients.map(refreshPatient));saveState();return json(res,200,{patients});} if(req.method==="DELETE"&&url.pathname.startsWith("/api/patients/")){const id=decodeURIComponent(url.pathname.slice(14));patients=patients.filter(x=>x.id!==id);saveState();return json(res,204,{});} return json(res,404,{error:"Not found"}); } const file=url.pathname==="/"?"index.html":url.pathname.slice(1); const target=path.resolve(publicDir,file);if(!target.startsWith(publicDir)||!fs.existsSync(target))return text(res,404,"Not found","text/plain");const ext=path.extname(target);text(res,200,fs.readFileSync(target),ext===".js"?"application/javascript; charset=utf-8":ext===".css"?"text/css; charset=utf-8":"text/html; charset=utf-8"); }catch(e){if(url?.pathname?.startsWith("/api/")) log("error","api_request_failed",{method:req.method,path:url.pathname,message:e.message||"请求失败"});json(res,400,{error:e.message||"请求失败"});} });
-if(process.env.RESIDENTVIEW_SKIP_LISTEN!=="true")server.listen(PORT,()=>{ log("info","service_started",{port:PORT,mode:DEMO?"demo":"live"}); console.log(`ResidentView running at http://localhost:${PORT} (${DEMO?"demo":"live"})`); });
-module.exports={firstAdmissionDiagnosis,normalizeCmisWard,normalizeCmisBed,normalizeCmisInpNo,cmisLocation,cmisPatientRows,mergePatientIncremental,mergeRecords,validPatientId,imagingResultText,appointmentForImaging,scheduleAppointmentDeadline,enrichImagingAppointments,scheduleEnvelope,scheduleDecrypt};
+async function refreshAllFromRemote(){patients=await Promise.all(patients.map(refreshPatient));saveState();return patients}
+async function refreshOneFromRemote(id){const prior=patients.find(item=>item.id===id);if(!prior)throw Error("患者不存在");const updated=await refreshPatient(prior);patients=patients.map(item=>item.id===id?updated:item);saveState();return updated}
+const remoteAgent=new RemoteAgent({getPatients:()=>patients,refreshAll:refreshAllFromRemote,refreshPatient:refreshOneFromRemote,log});
+function publishRemote(reason){if(process.env.REMOTE_ENABLED==="true")remoteAgent.uploadSnapshot(reason).catch(()=>{});}
+const server=http.createServer(async(req,res)=>{ let url; try { url=new URL(req.url,`http://${req.headers.host}`); if(url.pathname.startsWith("/api/")){ if(req.method==="GET"&&url.pathname==="/api/patients") return json(res,200,{patients, demo:DEMO}); if(req.method==="POST"&&url.pathname==="/api/patients"){const input=await body(req),id=String(input.id||"").trim().toUpperCase();if(!validPatientId(id)) throw Error("患者 ID 应为 M 型登记号或六位数字");const prior=patients.find(patient=>patient.id===id),p=DEMO?mergePatientIncremental(prior,demoPatient(id)):await livePatient(id,prior);patients=[...patients.filter(x=>x.id!==id),p];saveState();publishRemote("patient-added");return json(res,201,p);} const m=url.pathname.match(/^\/api\/patients\/([^/]+)\/refresh$/);if(req.method==="POST"&&m){const id=decodeURIComponent(m[1]),p=await refreshOneFromRemote(id);publishRemote("desktop-refresh");return json(res,200,p);} if(req.method==="POST"&&url.pathname==="/api/refresh"){patients=await refreshAllFromRemote();publishRemote("desktop-refresh-all");return json(res,200,{patients});} if(req.method==="DELETE"&&url.pathname.startsWith("/api/patients/")){const id=decodeURIComponent(url.pathname.slice(14));patients=patients.filter(x=>x.id!==id);saveState();publishRemote("patient-removed");return json(res,204,{});} return json(res,404,{error:"Not found"}); } const file=url.pathname==="/"?"index.html":url.pathname.slice(1); const target=path.resolve(publicDir,file);if(!target.startsWith(publicDir)||!fs.existsSync(target))return text(res,404,"Not found","text/plain");const ext=path.extname(target);text(res,200,fs.readFileSync(target),ext===".js"?"application/javascript; charset=utf-8":ext===".css"?"text/css; charset=utf-8":"text/html; charset=utf-8"); }catch(e){if(url?.pathname?.startsWith("/api/")) log("error","api_request_failed",{method:req.method,path:url.pathname,message:e.message||"请求失败"});json(res,400,{error:e.message||"请求失败"});} });
+if(process.env.RESIDENTVIEW_SKIP_LISTEN!=="true")server.listen(PORT,"127.0.0.1",()=>{ log("info","service_started",{port:PORT,mode:DEMO?"demo":"live"}); console.log(`ResidentView running at http://127.0.0.1:${PORT} (${DEMO?"demo":"live"})`); remoteAgent.start(); });
+module.exports={firstAdmissionDiagnosis,normalizeCmisWard,normalizeCmisBed,normalizeCmisInpNo,cmisLocation,cmisPatientRows,parseCmisRecords,parseCmisNursingRows,dedupeCmisNursingRecords,mergePatientIncremental,mergeRecords,collectResultNotifications,validPatientId,imagingResultText,imagingPacsUrl,normalizePacsUrl,schedulePageUrl,mergeDuplicateImagingReports,appointmentForImaging,scheduleAppointmentDeadline,enrichImagingAppointments,scheduleEnvelope,scheduleDecrypt,priEnvelopeValue,priLabGroup,parsePriLabHtml,remoteAgent};

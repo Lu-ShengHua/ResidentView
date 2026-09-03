@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://residentview.local/schemas/encrypted-envelope.schema.json",
+  "title": "EncryptedEnvelope",
+  "type": "object",
+  "required": ["protocolVersion", "cryptoVersion", "keyVersion", "nonce", "ciphertext", "authenticationTag", "contentHash"],
+  "properties": {
+    "protocolVersion": { "const": 1 },
+    "cryptoVersion": { "const": 1 },
+    "keyVersion": { "type": "integer", "minimum": 1 },
+    "nonce": { "type": "string" },
+    "ciphertext": { "type": "string" },
+    "authenticationTag": { "type": "string" },
+    "contentHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  },
+  "additionalProperties": false
+}

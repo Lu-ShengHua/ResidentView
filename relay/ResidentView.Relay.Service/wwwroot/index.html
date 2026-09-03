@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b6b62">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ResidentView">
+  <title>ResidentView Mobile</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css?v=4">
+</head>
+<body>
+  <div id="privacy" class="privacy"><div class="privacy-mark">RV</div><strong>ResidentView 已隐藏</strong><span>返回后解锁以查看患者资料</span></div>
+
+  <main id="lockScreen" class="center-screen" hidden>
+    <section class="setup-card lock-card"><span class="lock-icon">✦</span><h1>ResidentView</h1><p id="lockDescription">验证设备身份后继续</p><button id="unlockButton" class="primary wide">解锁</button><button id="forgetButton" class="link-button">退出配对并删除本机数据</button><p id="lockMessage" class="message"></p></section>
+  </main>
+
+  <div id="app" hidden>
+    <header class="app-header"><div class="title-row"><div><p class="eyebrow">RESIDENTVIEW MOBILE</p><h1>住院患者</h1></div><div class="header-actions"><button id="reloadButton" class="icon-button" aria-label="重新载入">↻</button><button id="menuButton" class="icon-button" aria-label="设置">···</button></div></div><div id="statusLine" class="status-line"></div></header>
+    <section id="staleBanner" class="stale-banner" hidden></section>
+    <section class="toolbar"><label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="姓名、床号或诊断" autocomplete="off"></label><button id="refreshAllButton" class="secondary">刷新全部</button></section>
+    <section id="patientList" class="patient-list" aria-live="polite"></section>
+    <section id="emptyState" class="empty" hidden><strong>暂无患者快照</strong><span>请确认内网 ResidentView 已上传数据</span></section>
+  </div>
+
+  <dialog id="patientDialog"><div class="dialog-shell"><header class="detail-header"><button id="closePatient" class="icon-button" aria-label="返回">‹</button><div><h2 id="patientName"></h2><p id="patientMeta"></p></div><button id="refreshPatient" class="secondary small">刷新</button></header><nav id="detailTabs" class="tabs"><button data-tab="overview" class="active">概览</button><button data-tab="nursing">护理</button><button data-tab="orders">医嘱</button><button data-tab="emr">病程</button><button data-tab="tests">检查检验</button></nav><section id="patientContent" class="detail-content"></section></div></dialog>
+
+  <dialog id="metricDialog"><div class="metric-shell"><header class="detail-header metric-header"><button id="closeMetric" class="icon-button" aria-label="返回患者概览">‹</button><div><h2 id="metricDetailTitle">生命体征</h2><p id="metricDetailMeta"></p></div></header><nav id="metricTabs" class="tabs metric-tabs"></nav><main id="metricDetailContent" class="metric-detail-content"></main></div></dialog>
+
+  <dialog id="menuDialog" class="sheet"><div class="sheet-body"><h2>ResidentView 设置</h2><p id="installHint">可在 Safari 分享菜单中选择“添加到主屏幕”。</p><section class="pairing-settings"><h3>手机配对</h3><p id="pairStatus">正在检查本机配对状态…</p><details id="pairingTools"><summary>配对或更换本机授权</summary><div class="notice compact">请当面扫描内网 ResidentView 生成的五分钟配对码。二维码包含病例解密密钥，请勿拍照或转发。</div><button id="scanButton" class="primary wide">扫描配对二维码</button><details><summary>无法扫描？粘贴配对内容</summary><textarea id="pairText" rows="5" spellcheck="false" placeholder="粘贴完整配对 JSON"></textarea><button id="pairButton" class="secondary wide">完成配对</button></details><p id="pairMessage" class="message"></p></details></section><button id="menuRefresh" class="secondary wide">重新载入数据</button><button id="logoutButton" class="danger wide">退出配对并删除本机数据</button><button id="closeMenu" class="link-button wide">取消</button></div></dialog>
+
+  <dialog id="scannerDialog"><div class="scanner-shell"><video id="scannerVideo" playsinline muted></video><canvas id="scannerCanvas" hidden></canvas><div class="scan-frame"></div><p>将配对二维码放入框内</p><button id="closeScanner" class="secondary">取消</button></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/vendor/jsQR.js?v=2"></script>
+  <script src="/record-format.js?v=4"></script>
+  <script src="/mobile-vitals.js?v=3"></script>
+  <script type="module" src="/app.js?v=4"></script>
+</body>
+</html>

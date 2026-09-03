@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="ResidentView.Relay.Service/ResidentView.Relay.Service.csproj" />
+  <Project Path="ResidentView.Relay.Admin/ResidentView.Relay.Admin.csproj" />
+  <Project Path="ResidentView.Relay.Tests/ResidentView.Relay.Tests.csproj" />
+</Solution>

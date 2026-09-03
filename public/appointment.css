@@ -9,3 +9,36 @@
 .imaging-pending.performed { color: #8a5912; background: #fff3d8; }
 .imaging-pending.unscheduled { color: #7b4e55; background: #f7e9ec; }
 .imaging-pending.unavailable { color: #687786; background: #edf1f4; }
+.imaging-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.imaging-head b { min-width:0; }
+.pacs-button { flex:0 0 auto; padding:5px 9px; background:#1769aa; color:#fff; border-radius:6px; font-size:12px; }
+.card-title-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:13px; }
+.card-title-actions h2 { margin:0; }
+.clinical-action-buttons { display:flex; align-items:center; gap:7px; margin-left:auto; }
+.schedule-page-button,.emr-page-button { flex:0 0 auto; padding:6px 10px; font-size:12px; }
+.result-center-button { position:relative; }
+.result-badge { position:absolute; top:-8px; right:-8px; min-width:20px; height:20px; padding:0 5px; display:inline-grid; place-items:center; border-radius:10px; background:#e33d3d; color:#fff; border:2px solid #fff; font-size:11px; font-weight:800; line-height:16px; box-shadow:0 1px 4px #7b141455; }
+.result-badge[hidden] { display:none; }
+.result-center-card { background:#f7f9fb; width:min(720px,100%); max-height:calc(100vh - 56px); overflow:auto; margin:0 auto; border-radius:12px; padding:22px; box-shadow:0 14px 45px #17243344; }
+.result-center-card .modal-head { position:sticky; top:-22px; z-index:2; margin:-22px -22px 12px; padding:20px 22px 14px; background:#fff; border-bottom:1px solid #dce5eb; border-radius:12px 12px 0 0; }
+.result-center-card .modal-head h2 { margin:0; }
+.result-center-card .modal-head p { margin:6px 0 0; color:#6d7d8f; }
+.result-empty { padding:72px 20px; text-align:center; color:#6d7d8f; }
+.result-day { margin:15px 0; }
+.result-day>h3 { margin:0 0 7px; padding-left:3px; color:#49647a; font-size:13px; }
+.result-patient { margin-bottom:8px; overflow:hidden; border:1px solid #dce5eb; border-radius:9px; background:#fff; }
+.result-patient>summary { display:flex; align-items:center; gap:8px; padding:11px 13px; cursor:pointer; list-style:none; }
+.result-patient>summary::-webkit-details-marker { display:none; }
+.result-patient>summary::before { content:"›"; color:#6d7d8f; font-size:18px; transition:transform .16s ease; }
+.result-patient[open]>summary::before { transform:rotate(90deg); }
+.result-patient-name { font-weight:750; color:#244c70; }
+.result-patient-location { color:#6d7d8f; font-size:12px; }
+.result-patient-count { margin-left:auto; min-width:22px; padding:2px 7px; border-radius:10px; background:#e7f3ff; color:#1769aa; font-size:11px; font-weight:800; text-align:center; }
+.result-items { margin:0; padding:0 13px 10px 42px; list-style:none; border-top:1px solid #edf1f4; }
+.result-items li { position:relative; padding:10px 0; border-bottom:1px solid #edf1f4; }
+.result-items li:last-child { border-bottom:0; }
+.result-items li.unread::before { content:""; position:absolute; left:-17px; top:16px; width:7px; height:7px; border-radius:50%; background:#e33d3d; }
+.result-kind { display:inline-block; margin-right:7px; padding:2px 6px; border-radius:7px; background:#eef5f9; color:#49647a; font-size:11px; font-weight:700; }
+.result-name { font-weight:650; }
+.result-time { display:block; margin-top:4px; color:#6d7d8f; font-size:12px; }
+@media(max-width:900px){.header-actions{gap:5px}.header-actions button{padding-left:8px;padding-right:8px}.result-center-button{font-size:12px}}

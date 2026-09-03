@@ -1,14 +1,16 @@
 {
   "name": "resident-view",
-  "version": "1.1.25",
+  "version": "1.1.32",
   "private": true,
   "description": "患者信息汇总",
   "main": "electron-main.js",
   "scripts": {
     "start": "electron .",
     "start:web": "node server.js",
-    "dist": "electron-builder --win nsis --x64 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"New-Item -ItemType Directory -Force -Path 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup' | Out-Null; Copy-Item -Force -LiteralPath 'release\\ResidentView 住院患者看板 Setup 1.1.25.exe' -Destination 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup\\ResidentView 住院患者看板 Setup 1.1.25.exe'\"",
-    "dist:win7": "electron-builder --config electron-builder.win7.yml --win nsis --x64 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"New-Item -ItemType Directory -Force -Path 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup' | Out-Null; Copy-Item -Force -LiteralPath 'release-win7\\ResidentView 住院患者看板 Win7 Setup 1.1.25.exe' -Destination 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup\\ResidentView 住院患者看板 Win7 Setup 1.1.25.exe'\""
+    "test": "node --test test/*.test.js",
+    "test:relay": "dotnet test relay/ResidentView.Relay.slnx -c Release",
+    "dist": "electron-builder --win nsis --x64 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"New-Item -ItemType Directory -Force -Path 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup' | Out-Null; Copy-Item -Force -LiteralPath 'release\\ResidentView 住院患者看板 Setup 1.1.32.exe' -Destination 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup\\ResidentView 住院患者看板 Setup 1.1.32.exe'\"",
+    "dist:win7": "electron-builder --config electron-builder.win7.yml --win nsis --x64 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"New-Item -ItemType Directory -Force -Path 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup' | Out-Null; Copy-Item -Force -LiteralPath 'release-win7\\ResidentView 住院患者看板 Win7 Setup 1.1.32.exe' -Destination 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup\\ResidentView 住院患者看板 Win7 Setup 1.1.32.exe'\""
   },
   "build": {
     "appId": "cn.hospital.residentview",
@@ -21,14 +23,22 @@
       "preload.js",
       "server.js",
       "compat-fetch.js",
+      "legacy-migration.js",
+      "remote/**/*",
+      "shared/**/*",
       "public/**/*",
       "package.json",
-      ".env.example"
+      ".env.example",
+      ".env.release.example"
     ],
     "extraResources": [
       {
         "from": ".env.example",
         "to": ".env.example"
+      },
+      {
+        "from": ".env.release.example",
+        "to": ".env.release.example"
       }
     ],
     "nsis": {
@@ -40,10 +50,13 @@
     }
   },
   "devDependencies": {
-    "electron": "^37.2.6",
+    "electron": "^43.4.0",
     "electron-builder": "^26.0.12"
   },
   "engines": {
     "node": ">=16"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
   }
 }

@@ -9,12 +9,18 @@ files:
   - preload.js
   - server.js
   - compat-fetch.js
+  - legacy-migration.js
+  - remote/**/*
+  - shared/**/*
   - public/**/*
   - package.json
   - .env.example
+  - .env.release.example
 extraResources:
   - from: .env.example
     to: .env.example
+  - from: .env.release.example
+    to: .env.release.example
 win:
   executableName: ResidentView Win7
   target:

@@ -1,0 +1,35 @@
+openapi: 3.1.0
+info: { title: ResidentView Relay API, version: 1.0.0 }
+servers: [{ url: https://residentview-relay.example.ts.net }]
+paths:
+  /v1/mobile/pair:
+    post: { summary: Redeem a single-use pairing token, responses: { '200': { description: Paired }, '400': { description: Invalid or expired token } } }
+  /v1/mobile/token:
+    post: { summary: Exchange a device refresh token for a 15-minute access token, responses: { '200': { description: Token issued }, '401': { description: Unauthorized } } }
+  /v1/mobile/status:
+    get: { summary: Read non-clinical relay and agent status, security: [{ deviceToken: [] }], responses: { '200': { description: Status } } }
+  /v1/mobile/snapshot:
+    get: { summary: Download the latest opaque encrypted snapshot, security: [{ deviceToken: [] }], responses: { '200': { description: Snapshot record }, '404': { description: No snapshot } } }
+  /v1/mobile/commands:
+    post: { summary: Queue an opaque encrypted refresh command, security: [{ deviceToken: [] }], responses: { '202': { description: Queued } } }
+  /v1/mobile/commands/{commandId}:
+    get:
+      summary: Read refresh command status
+      security: [{ deviceToken: [] }]
+      parameters: [{ name: commandId, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: Command status }, '404': { description: Unknown command } }
+  /v1/agent/heartbeat:
+    post: { summary: Update inner-agent liveness, security: [{ agentToken: [] }, { mutualTls: [] }], responses: { '200': { description: Accepted } } }
+  /v1/agent/snapshots/{revision}:
+    put:
+      summary: Upload an encrypted snapshot
+      security: [{ agentToken: [] }, { mutualTls: [] }]
+      parameters: [{ name: revision, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: Stored } }
+  /v1/agent/commands:
+    get: { summary: Long-poll the next refresh command, security: [{ agentToken: [] }, { mutualTls: [] }], responses: { '200': { description: Command batch } } }
+components:
+  securitySchemes:
+    deviceToken: { type: http, scheme: bearer }
+    agentToken: { type: http, scheme: bearer }
+    mutualTls: { type: mutualTLS }
