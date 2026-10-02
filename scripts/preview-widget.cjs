@@ -1,0 +1,35 @@
+﻿const {app,BrowserWindow,ipcMain}=require('electron');
+const fs=require('fs'),path=require('path'),os=require('os'),assert=require('assert/strict');
+const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv.find(value=>path.isAbsolute(value)&&value!==process.execPath&&!value.endsWith('.cjs'))||path.join(os.tmpdir(),'residentview-widget-preview'));
+app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'rv-widget-')));app.disableHardwareAcceleration();
+let win,completeRefresh;const opened=[];
+const now=Date.now();
+const patients=[{id:'demo-1',name:'演示患者 A',resultNotifications:[{id:'one',createdAt:new Date(now).toISOString(),label:'检验回报',name:'血常规'},{id:'two',createdAt:new Date(now-1000).toISOString(),label:'检查回报',name:'胸部 CT'}]},{id:'demo-2',name:'演示患者 B',resultNotifications:[{id:'three',createdAt:new Date(now-2000).toISOString(),label:'检查状态',name:'磁共振已完成'}]}];
+ipcMain.handle('pet:patients',()=>({patients}));ipcMain.handle('pet:refresh',()=>new Promise(resolve=>{completeRefresh=resolve;}));ipcMain.handle('pet:open-main',(_event,section)=>{opened.push(section||'main');});ipcMain.handle('pet:set-compact',()=>true);
+const inspect=expression=>win.webContents.executeJavaScript(expression);
+async function ready(){await inspect('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');}
+app.whenReady().then(async()=>{
+ fs.mkdirSync(output,{recursive:true});win=new BrowserWindow({width:352,height:110,show:false,frame:false,transparent:true,webPreferences:{preload:path.join(root,'pet-preload.js'),contextIsolation:true,sandbox:true,nodeIntegration:false,offscreen:true,backgroundThrottling:false}});
+ await win.loadFile(path.join(root,'public/pet.html'));await inspect('load()');
+ assert.equal(await inspect('document.querySelectorAll("button").length'),3);
+ assert.equal(await inspect('badge.textContent'),'3');assert.equal(await inspect('position.textContent'),'1/3');
+ assert.match(await inspect('status.textContent'),/血常规/);
+ await inspect('advanceMessage()');assert.match(await inspect('status.textContent'),/胸部 CT/);
+ await inspect('summary.onmouseenter();advanceMessage()');assert.equal(await inspect('position.textContent'),'2/3');
+ await inspect('summary.onmouseleave();advanceMessage()');assert.match(await inspect('status.textContent'),/磁共振/);
+ await inspect('document.querySelector("#openMain").onclick();document.querySelector("#openResults").onclick();summary.onclick()');assert.deepEqual(opened,['main','results','results']);
+ await inspect('void refresh.onclick()');await ready();assert.equal(await inspect('refresh.disabled'),true);assert.equal(await inspect('status.textContent'),'正在更新…');
+ completeRefresh({patients:patients.map((patient,i)=>({...patient,lastRefreshError:i===0?'fixture':''}))});await ready();assert.equal(await inspect('refresh.disabled'),false);assert.match(await inspect('status.textContent'),/1 人更新失败/);
+ await inspect('notice="";warning=false;render([{id:"special",name:"演示患者",resultNotifications:[{id:"alert",type:"lab",createdAt:new Date().toISOString(),results:[{inspItemDesc:"钠",inspectionValue:130}]}]}])');
+ assert.equal(await inspect('summary.classList.contains("special-electrolyte")'),true);
+ assert.match(await inspect('status.textContent'),/135/);
+ await inspect('render([{id:"special",resultNotifications:[{id:"blood",type:"lab",createdAt:new Date().toISOString(),results:[{inspItemDesc:"血红蛋白",inspectionValue:80}]}]}])');
+ assert.equal(await inspect('summary.classList.contains("special-blood")'),true);
+ assert.equal(await inspect('summary.classList.contains("special-electrolyte")'),false);
+ await inspect('render([{id:"special",resultNotifications:[{id:"infection",type:"lab",createdAt:new Date().toISOString(),results:[{inspItemDesc:"HIV抗体",inspectionValue:"positive"}]}]}])');
+ assert.equal(await inspect('summary.classList.contains("special-infection")'),true);
+ await inspect('notice="";warning=false;render('+JSON.stringify(patients)+');document.body.style.background="#425750"');await ready();fs.writeFileSync(path.join(output,'desktop-pet.png'),(await win.webContents.capturePage()).toPNG());
+ await inspect('localStorage.setItem(RESULT_SEEN_KEY,String(Date.now()+1000));render()');assert.equal(await inspect('badge.textContent'),'0');assert.match(await inspect('status.textContent'),/暂无重要提醒/);
+ assert.equal(await inspect('document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight'),true);
+ console.log('Verified: three buttons, unread count, carousel ordering/pause, open actions, refresh failure, seen state, layout.');app.exit(0);
+}).catch(error=>{console.error(error);app.exit(1);});

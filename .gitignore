@@ -29,3 +29,9 @@ relay/publish-*/
 # Local OS/editor files
 .DS_Store
 Thumbs.db
+
+# Generated previews, build staging, tooling and Python caches
+outputs/
+work/
+__pycache__/
+*.pyc

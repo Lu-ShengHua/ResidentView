@@ -3,6 +3,39 @@ const test=require("node:test");
 const assert=require("node:assert/strict");
 process.env.RESIDENTVIEW_SKIP_LISTEN="true";
 const {collectResultNotifications,mergePatientIncremental}=require("../server");
+test("lab notification includes all values, units and abnormal flags, including zero",()=>{
+  const fresh=patient({labs:[
+    {reportId:"R1",reportName:"生化",inspItemDesc:"★尿素",inspectionValue:9.2,inspResultUnitCode:"mmol/L",inspAbnoFlag:"H"},
+    {reportId:"R1",reportName:"生化",inspItemDesc:"检验零值",inspectionValue:0,inspResultUnitCode:"U/L",inspAbnoFlag:"N"}
+  ]});
+  const event=collectResultNotifications(patient(),fresh)[0];
+  assert.equal(event.results.length,2);
+  assert.equal(event.results[0].inspAbnoFlag,"H");
+  assert.equal(event.results[0].inspResultUnitCode,"mmol/L");
+  assert.equal(event.results[1].inspectionValue,0);
+});
+test("legacy notification gains lab values and an exact imaging report without changing its age",()=>{
+  const {enrichResultNotification}=require("../server");
+  const event={id:"lab|report:R1",type:"lab",createdAt:"2026-09-01T10:00:00Z"};
+  const enriched=enrichResultNotification(event,{labs:[{reportId:"R1",inspItemDesc:"钠",inspectionValue:"138",inspResultUnitCode:"mmol/L"}]});
+  assert.equal(enriched.results[0].inspectionValue,"138");
+  assert.equal(enriched.createdAt,event.createdAt);
+  const imaging=enrichResultNotification({id:"imaging-result|applyNo:A1",name:"CT"},{imaging:[
+    {applyNo:"A2",examItemName:"CT",diagnoseComments:"另一次检查"},
+    {applyNo:"A1",examItemName:"CT",diagnoseComments:"对应报告",pacsUrl:"http://192.192.1.91/webpacs/2dimage/?checkserialnum=20260909000001"}
+  ]});
+  assert.equal(imaging.imaging.diagnoseComments,"对应报告");
+  assert.match(imaging.pacsUrl,/20260909000001/);
+});
+test("ambiguous historical examinations never acquire another report's link",()=>{
+  const {enrichResultNotification}=require("../server");
+  const event={id:"imaging-result|unknown",type:"imaging-result",name:"CT头部",eventDate:"2026-09-09 10:00"};
+  const enriched=enrichResultNotification(event,{imaging:[
+    {applyNo:"A2",examItemName:"CT头部",examRptDate:"2026-09-09 09:00",diagnoseComments:"另一检查"},
+    {applyNo:"A3",examItemName:"CT头部",examRptDate:"2026-09-09 11:00",diagnoseComments:"重复检查"}
+  ]});
+  assert.equal(enriched.imaging,undefined);
+});
 
 function patient(overrides={}){
   return {id:"M003000001",name:"测试患者",diagnosis:"—",primaryDiagnosis:"—",vitals:[],nursing:[],notes:[],orders:{long:[],short:[]},imaging:[],labs:[],updatedAt:"2026-09-03T08:00:00+08:00",...overrides};

@@ -7,7 +7,9 @@ contextBridge.exposeInMainWorld("residentView", {
   openPacs: url => ipcRenderer.invoke("pacs:open", url),
   openEmr: patientId => ipcRenderer.invoke("emr:open", patientId),
   openSchedule: url => ipcRenderer.invoke("schedule:open", url),
-  getAppInfo: () => ipcRenderer.invoke("app:info")
+  getAppInfo: () => ipcRenderer.invoke("app:info"),
+  onPatientsUpdated: callback => ipcRenderer.on("patients:updated", (_event, data) => callback(data)),
+  onOpenResultCenter: callback => ipcRenderer.on("results:open", () => callback())
   ,getRemoteStatus: () => ipcRenderer.invoke("remote:status")
   ,testRemote: () => ipcRenderer.invoke("remote:test")
   ,uploadRemote: () => ipcRenderer.invoke("remote:upload")

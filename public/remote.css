@@ -1,6 +1,12 @@
 .remote-settings{grid-column:1/-1}
 .check-label{display:flex!important;align-items:center;gap:8px}
 .check-label input{width:auto!important}
+.interface-settings{grid-template-columns:1fr}
+.interface-settings .check-label{align-items:flex-start;padding:13px;border:1px solid #dce5eb;border-radius:9px;background:#f8fbfd;color:#25465e;cursor:pointer}
+.interface-settings .check-label input{margin-top:3px}
+.interface-settings .check-label span{display:flex;flex-direction:column;gap:3px}
+.interface-settings .check-label b{font-size:13px;color:#24465e}
+.interface-settings .check-label small{font-weight:400}
 .remote-toolbar{display:flex;gap:8px;flex-wrap:wrap;grid-column:1/-1}
 .remote-device{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #dde5ee;padding:8px 0}
 .remote-device span{display:flex;flex-direction:column}

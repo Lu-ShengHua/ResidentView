@@ -1,6 +1,6 @@
 {
   "name": "resident-view",
-  "version": "1.1.32",
+  "version": "1.2.6",
   "private": true,
   "description": "患者信息汇总",
   "main": "electron-main.js",
@@ -9,8 +9,8 @@
     "start:web": "node server.js",
     "test": "node --test test/*.test.js",
     "test:relay": "dotnet test relay/ResidentView.Relay.slnx -c Release",
-    "dist": "electron-builder --win nsis --x64 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"New-Item -ItemType Directory -Force -Path 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup' | Out-Null; Copy-Item -Force -LiteralPath 'release\\ResidentView 住院患者看板 Setup 1.1.32.exe' -Destination 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup\\ResidentView 住院患者看板 Setup 1.1.32.exe'\"",
-    "dist:win7": "electron-builder --config electron-builder.win7.yml --win nsis --x64 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"New-Item -ItemType Directory -Force -Path 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup' | Out-Null; Copy-Item -Force -LiteralPath 'release-win7\\ResidentView 住院患者看板 Win7 Setup 1.1.32.exe' -Destination 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup\\ResidentView 住院患者看板 Win7 Setup 1.1.32.exe'\""
+    "dist": "electron-builder --win nsis --x64 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"New-Item -ItemType Directory -Force -Path 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup' | Out-Null; Copy-Item -Force -LiteralPath 'release\\ResidentView 住院患者看板 Setup 1.2.6.exe' -Destination 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup\\ResidentView 住院患者看板 Setup 1.2.6.exe'\"",
+    "dist:win7": "electron-builder --config electron-builder.win7.yml --win nsis --x64 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"New-Item -ItemType Directory -Force -Path 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup' | Out-Null; Copy-Item -Force -LiteralPath 'release-win7\\ResidentView 住院患者看板 Win7 Setup 1.2.6.exe' -Destination 'C:\\Users\\卢盛华\\Desktop\\DeskShare\\互通\\ResidentView Setup\\ResidentView 住院患者看板 Win7 Setup 1.2.6.exe'\""
   },
   "build": {
     "appId": "cn.hospital.residentview",
@@ -20,6 +20,8 @@
     },
     "files": [
       "electron-main.js",
+      "emr-preload.js",
+      "pet-preload.js",
       "preload.js",
       "server.js",
       "compat-fetch.js",

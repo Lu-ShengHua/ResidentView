@@ -13,7 +13,20 @@ try {
   foreach ($required in @("index.html","app.js","app.css","record-format.js","mobile-vitals.js","sw.js")) {
     if (-not (Test-Path -LiteralPath (Join-Path $source $required))) { throw "Missing web asset: $required" }
   }
-  Stop-Service ResidentViewRelay -Force
+  $service = Get-Service ResidentViewRelay
+  if ($service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+    Stop-Service ResidentViewRelay -Force -NoWait
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+      Start-Sleep -Milliseconds 250
+      $service.Refresh()
+    } while ($service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped -and [DateTime]::UtcNow -lt $deadline)
+    if ($service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+      $serviceProcessId = [int](Get-CimInstance Win32_Service -Filter "Name='ResidentViewRelay'").ProcessId
+      if ($serviceProcessId -gt 0) { Stop-Process -Id $serviceProcessId -Force }
+      $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(5))
+    }
+  }
   New-Item -ItemType Directory -Force -Path $target | Out-Null
   Copy-Item -Path (Join-Path $source "*") -Destination $target -Recurse -Force
   Start-Service ResidentViewRelay

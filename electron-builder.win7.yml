@@ -6,6 +6,8 @@ directories:
   output: release-win7
 files:
   - electron-main.js
+  - emr-preload.js
+  - pet-preload.js
   - preload.js
   - server.js
   - compat-fetch.js
